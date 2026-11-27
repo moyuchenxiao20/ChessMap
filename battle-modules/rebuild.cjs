@@ -1,0 +1,16 @@
+const fs=require('fs'),p=require('path');
+const base=__dirname,player=p.join(base,'player.js');
+let js=fs.readFileSync(player,'utf8');
+js=js.replace("'来源 Skill!A'+d.source.row+':AU'+d.source.row+' · ID '+d.source.id", "'依据 banshu / SkillConfig.json · ID '+d.source.id");
+fs.writeFileSync(player,js);
+const template=p.join(base,'player.html');
+let html=fs.readFileSync(template,'utf8').replace('角色战斗能力图谱 · 当前技能表','角色战斗能力图谱 · banshu 实现校对').replace('配置准备与运行阶段分开 · 播放只表示运行模块的执行','以客户端发布包与导出配置校对 · 卡片按职责拆分，同一系统可承担多项职责 · 播放演示典型路径，不代表实战逐帧记录');
+const audit=JSON.parse(fs.readFileSync(p.join(base,'client-module-audit.json'),'utf8'));
+const auditHtml='<details class="client-audit" id="client-audit"><summary>客户端模块对照 · '+audit.length+'项</summary><div class="audit-scroll"><table><thead><tr><th>职责</th><th>客户端实现</th><th>与图中模块的关系</th><th>负责什么</th></tr></thead><tbody>'+audit.map(row=>'<tr>'+row.map(cell=>'<td>'+cell+'</td>').join('')+'</tr>').join('')+'</tbody></table></div></details>';
+html=html.replace(/<details class="client-audit"[\s\S]*?<\/details>/g,'');
+html=html.replace('<p class="pending" id="pending">',auditHtml+'<p class="pending" id="pending">');
+html=html.replace(/<p class="foot">[\s\S]*?<\/p>/,'<p class="foot">依据 banshu 导出配置与客户端发布包。技能路径为职责演示，未接入实战日志。</p>');
+fs.writeFileSync(template,html);
+for(const file of ['data.js','client-sequence.js','mainline.js','player.js'])html=html.replace('<script src="'+file+'"></script>',()=>'<script>'+fs.readFileSync(p.join(base,file),'utf8').replace(/<\/script/gi,'<\\/script')+'</script>');
+for(const file of ['index.html','角色战斗能力图谱.html'])fs.writeFileSync(p.join(base,file),html);
+console.log('Rebuilt standalone pages.');

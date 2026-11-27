@@ -1,0 +1,37 @@
+const fs=require('fs'),vm=require('vm'),path=require('path');
+const base=__dirname,root='D:/代号Q/banshu/1.0.0/GameConfig/clientConf/export/config/';
+const read=name=>JSON.parse(fs.readFileSync(root+name,'utf8').replace(/^\uFEFF/,''));
+const skills=read('SkillConfig.json').Skill,buffs=read('FetterConfig.json').Buff;
+const heroData=read('HeroConfig.json');
+const ctx={window:{}};vm.runInNewContext(fs.readFileSync(path.join(base,'data.js'),'utf8'),ctx);
+const enums={type:{1:'普攻',2:'必杀',3:'满星'},category:{1:'伤害',2:'治疗',3:'增益',4:'减益',5:'控制'},targetType:{1:'自身',2:'单体',3:'Aoe',4:'直线',5:'弹射',6:'AoeWithoutSelf'},projectileTrajectory:{1:'直线',2:'贝塞尔',3:'瞬发',4:'回旋镖'}};
+const bools=new Set(['mergeProjectileHit','targetLowestHp','superArmor','centerPlay','needPause']);
+const serial=v=>Array.isArray(v)?v.map(x=>typeof x==='object'?Object.entries(x).map(([k,v])=>k+':'+v).join(' '):String(x)).join(';'):String(v);
+let count=0;
+for(const group of Object.values(ctx.window.characterData))for(const d of Object.values(group)){
+ const src=skills.find(s=>String(s.id)===String(d.config.id));if(!src)throw Error('Missing skill '+d.config.id);
+ const c={};for(const k of new Set([...Object.keys(d.config),...Object.keys(src)]))c[k]=src[k]===undefined?null:enums[k]?enums[k][src[k]]:bools.has(k)?(src[k]===1?'是':'否'):serial(src[k]);
+ d.config=c;d.text=String(src.description||'').replace(/\[\/?color[^\]]*\]/g,'');
+ const hero=heroData.Hero.find(h=>h.id===d.heroId);
+ const mounted=hero?heroData.HeroLv.filter(l=>l.attrId===hero.attrId).some(l=>['skillAttack','skillUltimate','skillSuperUltimate'].some(k=>String(l[k])===String(c.id))):false;
+ d.clientHero={exists:!!hero,job:hero?.heroClass??null,mounted,heroName:hero?.heroName||''};
+ const ids=[...new Set(['selfBuffIds','buffIds','damageBuffIds','finalBuffIds'].flatMap(k=>String(c[k]||'').split(';').filter(Boolean)))];
+ d.buffs=ids.map(id=>{const b=buffs.find(b=>String(b.id)===id);if(!b)return {id,name:'导出包缺少定义（待确认）',duration:null,effects:'',unresolved:true};return Object.fromEntries(Object.entries(b).map(([k,v])=>[k,serial(v)]));});
+ const r=d.reasons;
+ r.target=c.targetType==='直线'?'在范围内选最远的有效敌人；当前实现以列差绝对值加行差绝对值排序。':c.targetType==='单体'?'沿用角色当前目标，并校验敌我阵营；本分支不按 maxTargets 另选多个目标。':c.targetType==='自身'?'作用对象为施法者自己。':'按阵营和六边形格距筛选；'+(c.targetLowestHp==='是'?'按生命百分比从低到高':'按距离从近到远')+'排序，最后按 maxTargets 截取。';
+ if(r.projectile)r.projectile='轨迹='+c.projectileTrajectory+'；弹道数='+String(c.projectileCount||1)+'；速度='+String(c.projectileSpeed||200)+'像素/秒。'+(c.mergeProjectileHit==='是'?'每个目标只有首发弹道携带结算资格，其余只表现。':'每条有效命中按各自标记请求结算。');
+ if(r.damage)r.damage=c.effects?'实际 effects='+c.effects+'；命中请求进入伤害/治疗队列。':'伤害效果为空时，已核实的普通伤害入口回退为攻击力基准。';
+ if(r.fx)r.fx=['attackEffect','damageEffect','loopEffect','impactEffect','zoneEffect'].filter(k=>c[k]).map(k=>k+'='+c[k]).join('；')||'未配置独立特效。';
+ if(r.zone)r.zone='落点创建区域实例；下一次 ZoneSystem 更新检测进出，维护关联 Buff。';
+ if(r.status)r.status=d.buffs.map(b=>'Buff '+b.id+'「'+b.name+'」，持续'+b.duration+'秒；'+b.effects).join('；');
+ if(r.formula)r.formula=d.buffs.map(b=>b.name+'：'+b.effects).join('；');
+ d.source={kind:'client-json',id:String(src.id),file:'SkillConfig.json',bundle:'bundle-a42b0.js'};
+ d.pending='依据 banshu 导出配置与发布包校对；此图是职责说明和典型分支演示，不是实战逐帧记录。';
+ if(d.buffs.some(b=>b.unresolved))d.pending+=' 配置问题：引用 Buff '+d.buffs.filter(b=>b.unresolved).map(b=>b.id).join('、')+'，但当前 FetterConfig 导出包缺少定义，不能确认实际状态效果。';
+ if(c.projectileTrajectory==='回旋镖')d.pending+=' 已核实：返程排除最初锁定目标，沿途其他敌人可再次受击；与描述口径有差异。';
+ if(c.zoneEffect)d.pending+=' 已核实：本次新法阵的易伤晚于首轮落地伤害；已有易伤仍正常参与伤害计算。';
+ if(c.mergeProjectileHit==='是')d.pending+=' 已核实：按生成序号标记首发结算，不按谁先到达判断。';
+ count++;
+}
+fs.writeFileSync(path.join(base,'data.js'),'window.characterData='+JSON.stringify(ctx.window.characterData)+';\n');
+console.log('Updated '+count+' skill definitions from banshu export.');
